@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EventFlow · Delivery monitor</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#16243b;font:15px system-ui}main{max-width:1080px;margin:auto;padding:5vw 22px}header,form,section,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}b{font-size:21px}b:before{content:'↯';background:#183ecd;color:white;border-radius:10px;padding:4px 10px;margin-right:9px}h1{margin:48px 0 6px;letter-spacing:-1px}p,small{color:#576880}article,aside,div{background:white;border:1px solid #dae1ec;border-radius:14px}article{flex:1;padding:20px;min-width:120px}strong{display:block;font-size:30px}section{margin:28px 0}input,button,select{padding:11px;border:1px solid #ccd5e4;border-radius:8px;background:white;color:inherit;font:inherit}button{cursor:pointer}button:hover{border-color:#183ecd}button.primary{background:#183ecd;color:white}div{overflow:auto;margin-top:20px}table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:left}td,th{padding:16px;border-bottom:1px solid #eef0f6}th{color:#58657d;font-weight:500}td:first-child{font-family:monospace}.done{color:#007656}.dead{color:#b52840}.retry{color:#a05100}aside{margin-top:18px;padding:18px}output{display:block;margin-top:16px;color:#354cab}
+</style>
+<main><header><b>EventFlow</b><form><input type="password" aria-label="API key" placeholder="API key" required><button>Connect</button></form></header>
+<h1>Delivery monitor</h1><p>Local webhook sandbox · Latest 50 events</p>
+<section></section>
+<nav><select aria-label="Delivery scenario"><option value="normal">Normal delivery</option><option value="timeout_once">Timeout once</option><option value="outage">Persistent outage</option></select><button class="primary" id="send">Send test event</button><button id="again" disabled>Repeat last event</button></nav>
+<output aria-live="polite">Enter your API key to connect.</output>
+<div><table><thead><tr><th>Event ID</th><th>Activity</th><th>State</th><th>Attempts</th><th>Duplicates</th><th>Review</th></tr></thead><tbody></tbody></table></div>
+<aside hidden></aside></main>
+<script>
+const $=s=>document.querySelector(s)
+let key='',last,timer
+async function api(path,method='GET',body){
+ const r=await fetch(path,{method,headers:{'X-API-Key':key,'Content-Type':'application/json'},body:JSON.stringify(body)})
+ const data=await r.json()
+ if(!r.ok)throw Error(data.detail||'Request failed')
+ return data
+}
+function show(msg){$('output').textContent=String(msg)}
+async function review(id){
+ const panel=$('aside')
+ panel.hidden=false
+ panel.textContent='Checking failure evidence…'
+ try{const d=await api('/events/'+id+'/diagnose','POST')
+ panel.textContent=id+' · '+d.source+' · '+d.evidence.error+' · '+d.advice}
+ catch(e){panel.textContent=e.message}
+}
+async function refresh(){
+ const d=await api('/events')
+ $('section').replaceChildren()
+ for(const [k,label] of Object.entries({total:'Unique events',done:'Delivered',duplicates:'Duplicates',dead:'Dead letters'})){
+ const box=document.createElement('article'),value=document.createElement('strong')
+ value.textContent=d.metrics[k];box.append(label,value);$('section').append(box)}
+ const table=$('tbody');table.replaceChildren()
+ if(!d.events.length)table.insertRow().insertCell().textContent='Send a test event to start.'
+ for(const e of d.events){
+ const row=table.insertRow()
+ for(const v of [e.id,e.activity||e.kind,e.state,e.attempts,e.duplicates])row.insertCell().textContent=v
+ row.cells[2].className=e.state
+ const cell=row.insertCell()
+ if(['dead','retry'].includes(e.state)){const btn=document.createElement('button');btn.textContent='Diagnose';btn.onclick=()=>review(e.id);cell.append(btn)}
+ }}
+$('form').onsubmit=async e=>{e.preventDefault();clearInterval(timer);key=$('input').value
+ try{await refresh();show('Connected · Updates every 2 seconds');timer=setInterval(()=>refresh().catch(show),2000)}catch(e){show(e)}}
+async function send(event){
+ try{const r=await api('/webhooks','POST',event);last=event;$('#again').disabled=false;show(r.duplicate?'Duplicate suppressed':'Queued '+r.id);await refresh()}catch(e){show(e)}}
+$('#send').onclick=()=>send({id:crypto.randomUUID().slice(0,12),kind:'meeting.started',room:'studio',mode:$('select').value})
+$('#again').onclick=()=>send(last)
+</script></html>
